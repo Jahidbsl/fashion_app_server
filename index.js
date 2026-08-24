@@ -24,7 +24,7 @@ async function startServer() {
     const ProductCollection = db.collection("products");
     const DiscountCollection = db.collection("discounts");
     const OrderCollection = db.collection("orders");
-    const SessionCollection = db.collection("session"); // Better Auth সাধারণত session কালেকশন ব্যবহার করে
+    const SessionCollection = db.collection("session"); 
 
     // --- Verify Token Middleware ---
     const verifyToken = async (req, res, next) => {
