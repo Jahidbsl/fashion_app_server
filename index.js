@@ -24,9 +24,41 @@ async function startServer() {
     const ProductCollection = db.collection("products");
     const DiscountCollection = db.collection("discounts");
     const OrderCollection = db.collection("orders");
+    const SessionCollection = db.collection("session"); // Better Auth সাধারণত session কালেকশন ব্যবহার করে
 
-    // --- Category APIs ---
-    app.post("/api/categories", async (req, res) => {
+    // --- Verify Token Middleware ---
+    const verifyToken = async (req, res, next) => {
+      try {
+        const authHeader = req.headers.authorization;
+        if (!authHeader || !authHeader.startsWith("Bearer ")) {
+          return res.status(401).json({ success: false, error: "Unauthorized: No token provided" });
+        }
+
+        const token = authHeader.split(" ")[1];
+
+        // ডেটাবেস থেকে টোকেনটি ভেরিফাই করা (Better Auth টোকেন সেভ করে)
+        const session = await SessionCollection.findOne({ token: token });
+        
+        if (!session) {
+          return res.status(401).json({ success: false, error: "Unauthorized: Invalid token" });
+        }
+
+        // টোকেনের মেয়াদ শেষ হয়ে গেছে কি না চেক করা
+        if (session.expiresAt && new Date(session.expiresAt) < new Date()) {
+          return res.status(401).json({ success: false, error: "Unauthorized: Token expired" });
+        }
+
+        // ইউজার তথ্য রিকোয়েস্ট অবজেক্টে যুক্ত করে দেওয়া
+        req.user = session;
+        next();
+      } catch (error) {
+        console.error("Token verification error:", error);
+        return res.status(500).json({ success: false, error: "Internal Server Error during authentication" });
+      }
+    };
+
+    // --- Category APIs (Protected POST/PATCH/DELETE) ---
+    app.post("/api/categories", verifyToken, async (req, res) => {
       try {
         const categoryData = req.body;
 
@@ -41,6 +73,7 @@ async function startServer() {
         res.status(500).json({ error: "Failed to create category" });
       }
     });
+
     app.get("/api/categories", async (req, res) => {
       try {
         const categories = await CategoryCollection.find().toArray();
@@ -53,6 +86,7 @@ async function startServer() {
         res.status(500).json({ error: "Internal Server Error" });
       }
     });
+
     app.get("/api/categories/:id", async (req, res) => {
       try {
         const { id } = req.params;
@@ -78,7 +112,8 @@ async function startServer() {
         res.status(500).json({ error: "Internal Server Error" });
       }
     });
-    app.patch("/api/categories/:id", async (req, res) => {
+
+    app.patch("/api/categories/:id", verifyToken, async (req, res) => {
       try {
         const { id } = req.params;
         const updateData = req.body;
@@ -107,7 +142,7 @@ async function startServer() {
       }
     });
 
-    app.delete("/api/category/delete/:id", async (req, res) => {
+    app.delete("/api/category/delete/:id", verifyToken, async (req, res) => {
       try {
         const { id } = req.params;
         const result = await CategoryCollection.deleteOne({
@@ -125,7 +160,7 @@ async function startServer() {
     });
 
     // --- Product APIs ---
-    app.post("/api/products", async (req, res) => {
+    app.post("/api/products", verifyToken, async (req, res) => {
       try {
         const productsData = req.body;
         const result = await ProductCollection.insertOne(productsData);
@@ -165,7 +200,6 @@ async function startServer() {
           sortQuery.createdAt = -1;
         }
 
-        // Use Aggregation Pipeline to support $lookup for discounts
         const pipeline = [
           { $match: matchQuery },
           {
@@ -188,8 +222,7 @@ async function startServer() {
         ];
 
         const products = await ProductCollection.aggregate(pipeline).toArray();
-        const totalProducts =
-          await ProductCollection.countDocuments(matchQuery);
+        const totalProducts = await ProductCollection.countDocuments(matchQuery);
 
         res.json({
           success: true,
@@ -203,6 +236,7 @@ async function startServer() {
         res.status(500).json({ error: "Internal Server Error" });
       }
     });
+
     app.get("/api/products/:id", async (req, res) => {
       try {
         const { id } = req.params;
@@ -241,7 +275,8 @@ async function startServer() {
         res.status(500).json({ error: "Internal Server Error" });
       }
     });
-    app.patch("/api/products/:id", async (req, res) => {
+
+    app.patch("/api/products/:id", verifyToken, async (req, res) => {
       try {
         const { id } = req.params;
         const updateData = req.body;
@@ -269,7 +304,8 @@ async function startServer() {
         res.status(500).json({ error: "Internal Server Error" });
       }
     });
-    app.delete("/api/product/delete/:id", async (req, res) => {
+
+    app.delete("/api/product/delete/:id", verifyToken, async (req, res) => {
       try {
         const { id } = req.params;
         const result = await ProductCollection.deleteOne({
@@ -285,23 +321,21 @@ async function startServer() {
         res.status(500).json({ success: false, message: error.message });
       }
     });
+
     // ----discount-----
-    app.post("/api/discounts", async (req, res) => {
+    app.post("/api/discounts", verifyToken, async (req, res) => {
       try {
         const { code, percentage, expiryDate, productId } = req.body;
 
         if (!code || !percentage || !expiryDate || !productId) {
           return res.status(400).json({
             success: false,
-            error:
-              "Please provide code, percentage, expiryDate, and productId.",
+            error: "Please provide code, percentage, expiryDate, and productId.",
           });
         }
 
         if (!ObjectId.isValid(productId)) {
-          return res
-            .status(400)
-            .json({ success: false, error: "Invalid product ID format" });
+          return res.status(400).json({ success: false, error: "Invalid product ID format" });
         }
 
         const discountData = {
@@ -337,11 +371,10 @@ async function startServer() {
         });
       } catch (error) {
         console.error("Error creating discount:", error);
-        res
-          .status(500)
-          .json({ success: false, error: "Internal Server Error" });
+        res.status(500).json({ success: false, error: "Internal Server Error" });
       }
     });
+
     app.get("/api/discounts", async (req, res) => {
       try {
         const discounts = await DiscountCollection.find().toArray();
@@ -351,29 +384,23 @@ async function startServer() {
         });
       } catch (error) {
         console.error("Error fetching discounts:", error);
-        res
-          .status(500)
-          .json({ success: false, error: "Internal Server Error" });
+        res.status(500).json({ success: false, error: "Internal Server Error" });
       }
     });
-    // --- Update Discount API ---
-    app.patch("/api/discounts/:id", async (req, res) => {
+
+    app.patch("/api/discounts/:id", verifyToken, async (req, res) => {
       try {
         const { id } = req.params;
         const updateData = req.body;
 
         if (!ObjectId.isValid(id)) {
-          return res
-            .status(400)
-            .json({ success: false, error: "Invalid discount ID format" });
+          return res.status(400).json({ success: false, error: "Invalid discount ID format" });
         }
 
-        // If code is being updated, convert it to uppercase
         if (updateData.code) {
           updateData.code = updateData.code.toUpperCase();
         }
 
-        // If expiryDate is provided, convert it to a Date object
         if (updateData.expiryDate) {
           updateData.expiryDate = new Date(updateData.expiryDate);
         }
@@ -384,9 +411,7 @@ async function startServer() {
         );
 
         if (result.matchedCount === 0) {
-          return res
-            .status(404)
-            .json({ success: false, error: "Discount not found" });
+          return res.status(404).json({ success: false, error: "Discount not found" });
         }
 
         res.json({
@@ -396,40 +421,30 @@ async function startServer() {
         });
       } catch (error) {
         console.error("Error updating discount:", error);
-        res
-          .status(500)
-          .json({ success: false, error: "Internal Server Error" });
+        res.status(500).json({ success: false, error: "Internal Server Error" });
       }
     });
 
-    // --- Delete Discount API ---
-    app.delete("/api/discounts/:id", async (req, res) => {
+    app.delete("/api/discounts/:id", verifyToken, async (req, res) => {
       try {
         const { id } = req.params;
 
         if (!ObjectId.isValid(id)) {
-          return res
-            .status(400)
-            .json({ success: false, error: "Invalid discount ID format" });
+          return res.status(400).json({ success: false, error: "Invalid discount ID format" });
         }
 
-        // Find the discount first to check if it's linked to a product
         const discount = await DiscountCollection.findOne({
           _id: new ObjectId(id),
         });
 
         if (!discount) {
-          return res
-            .status(404)
-            .json({ success: false, error: "Discount not found" });
+          return res.status(404).json({ success: false, error: "Discount not found" });
         }
 
-        // Delete the discount
         const result = await DiscountCollection.deleteOne({
           _id: new ObjectId(id),
         });
 
-        // Optionally, remove the discount reference from the associated product
         if (discount.productId) {
           await ProductCollection.updateOne(
             { _id: new ObjectId(discount.productId) },
@@ -444,19 +459,18 @@ async function startServer() {
         });
       } catch (error) {
         console.error("Error deleting discount:", error);
-        res
-          .status(500)
-          .json({ success: false, error: "Internal Server Error" });
+        res.status(500).json({ success: false, error: "Internal Server Error" });
       }
     });
-    // Create a new order
-    app.post("/api/orders", async (req, res) => {
+
+    // --- Orders APIs ---
+    app.post("/api/orders", verifyToken, async (req, res) => {
       try {
         const orderData = req.body;
 
-        // Add a timestamp or initial status if needed
         const newOrder = {
           ...orderData,
+          userId: req.user.userId, // সেশন থেকে প্রাপ্ত ইউজারের আইডি যুক্ত করা যেতে পারে
           status: "Pending",
           createdAt: new Date(),
         };
@@ -470,13 +484,11 @@ async function startServer() {
         });
       } catch (error) {
         console.error("Failed to create order:", error);
-        res
-          .status(500)
-          .json({ success: false, error: "Internal Server Error" });
+        res.status(500).json({ success: false, error: "Internal Server Error" });
       }
     });
-    // Get all orders (Admin)
-    app.get("/api/orders", async (req, res) => {
+
+    app.get("/api/orders", verifyToken, async (req, res) => {
       try {
         const orders = await OrderCollection.find()
           .sort({ createdAt: -1 })
@@ -487,8 +499,7 @@ async function startServer() {
       }
     });
 
-    // Get orders by user email (Customer Tracking)
-    app.get("/api/orders/user", async (req, res) => {
+    app.get("/api/orders/user", verifyToken, async (req, res) => {
       try {
         const { email } = req.query;
         const orders = await OrderCollection.find({ "customer.email": email })
@@ -500,30 +511,31 @@ async function startServer() {
       }
     });
 
-app.patch("/api/orders/:id/status", async (req, res) => {
-  try {
-    const { id } = req.params;
-    const { status } = req.body;
+    app.patch("/api/orders/:id/status", verifyToken, async (req, res) => {
+      try {
+        const { id } = req.params;
+        const { status } = req.body;
 
-    if (!ObjectId.isValid(id)) {
-      return res.status(400).json({ success: false, error: "Invalid ID format" });
-    }
+        if (!ObjectId.isValid(id)) {
+          return res.status(400).json({ success: false, error: "Invalid ID format" });
+        }
 
-    const result = await db.collection("orders").updateOne(
-      { _id: new ObjectId(id) },
-      { $set: { status } }
-    );
+        const result = await db.collection("orders").updateOne(
+          { _id: new ObjectId(id) },
+          { $set: { status } }
+        );
 
-    if (result.matchedCount === 0) {
-      return res.status(404).json({ success: false, error: "Order not found" });
-    }
+        if (result.matchedCount === 0) {
+          return res.status(404).json({ success: false, error: "Order not found" });
+        }
 
-    return res.status(200).json({ success: true, message: "Status updated successfully" });
-  } catch (err) {
-    console.error("Backend PATCH Error:", err);
-    return res.status(500).json({ success: false, error: err.message });
-  }
-});
+        return res.status(200).json({ success: true, message: "Status updated successfully" });
+      } catch (err) {
+        console.error("Backend PATCH Error:", err);
+        return res.status(500).json({ success: false, error: err.message });
+      }
+    });
+
     // --- Root Route ---
     app.get("/", (req, res) => {
       res.send("Server is running successfully!");
